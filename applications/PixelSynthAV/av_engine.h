@@ -8,12 +8,14 @@
 namespace av {
 constexpr unsigned Width = 16, Height = 16, Pixels = Width * Height;
 constexpr uint32_t SampleRate = 48000;
-enum Mode : uint8_t { Ripple, Bounce, Phosphor, ModeCount };
+enum Mode : uint8_t { Ripple, Bounce, Phosphor, Particle, Cell, Orbit, Terrain, Rain, Reaction, Sand, Logic, Matrix, ModeCount };
+static_assert(ModeCount<=16,"Queue's packed mode field is four bits");
+constexpr const char *ModeNames[ModeCount]={"RIPPLE","BOUNCE","PHOSPHOR","PARTICLE","CELL","ORBIT","TERRAIN","RAIN","REACTION","SAND","LOGIC","MATRIX"};
 struct RGB { uint8_t r, g, b; };
 struct Stereo { int16_t l, r; };
 inline int clamp(int x, int lo, int hi) { return x < lo ? lo : x > hi ? hi : x; }
 inline int absInt(int x) { return x < 0 ? -x : x; }
-inline uint8_t wrapMode(int mode, int direction) { return uint8_t((mode + direction + ModeCount) % ModeCount); }
+inline uint8_t wrapMode(int mode, int direction) { return uint8_t((mode + direction % int(ModeCount) + ModeCount) % ModeCount); }
 inline unsigned xy(unsigned x, unsigned y) { return y * Width + ((y & 1) ? Width - 1 - x : x); }
 inline void limitPower(const RGB *pixels, uint32_t *wire, unsigned milliamps = 1000, unsigned maxBrightness = 96) {
   // Estimate 1mA idle/pixel + 20mA per full-scale color channel. Not a hardware fuse.
@@ -32,7 +34,7 @@ inline void limitPower(const RGB *pixels, uint32_t *wire, unsigned milliamps = 1
   }
 }
 
-enum CommandType : uint8_t { Reset, Params, Hit, NoteOn, NoteOff };
+enum CommandType : uint8_t { Reset, Params, Hit, NoteOn, NoteOff, WavePoint, WaveCommit, Morph, LogicWord };
 struct Command { CommandType type; uint8_t mode, key, strength; uint16_t p1, p2; };
 // Single producer (UI) and single consumer (audio), no heap or audio-side locks.
 class Queue {
@@ -72,6 +74,10 @@ class Audio {
     uint16_t decay[3]{};
     uint8_t pan{}, kind{};
     bool gate{};
+    uint16_t grainAge{},grainLength{},grainStep{},target{};
+    int32_t filter{};
+    uint32_t noise{},baseInc{};
+    uint8_t instrument{};
   } voices[8]{};
   int16_t sine[256]{};
   uint32_t noteInc[8]{};
@@ -80,35 +86,98 @@ class Audio {
   bool resetting = false;
   Mode mode = Ripple, nextMode = Ripple;
   uint32_t tick = 0;
+  int16_t waveOld[16]{},waveNew[16]{},wavePending[16]{};
+  unsigned waveMix=128;
+  uint32_t logicPhase=0,logicInc=0;
+  uint8_t logicWord=0,logicOnes=0;
+  int32_t logicFilter=0;
+  static int32_t interp(const int16_t *w,uint32_t phase) {
+    unsigned i=phase>>28, frac=(phase>>20)&255;
+    return (int32_t(w[i])*(256-int(frac))+int32_t(w[(i+1)&15])*int(frac))/256;
+  }
+  int32_t terrainAt(uint32_t phase) const {
+    int32_t w=(interp(waveOld,phase)*int(128-waveMix)+interp(waveNew,phase)*int(waveMix))/128;
+    return (w*int(p1)+sinAt(phase)*int(4095-p1))/4096;
+  }
+  static int32_t noiseSample(Voice &v) {
+    v.noise^=v.noise<<13; v.noise^=v.noise>>17; v.noise^=v.noise<<5;
+    return int32_t(v.noise>>16)-32768;
+  }
+  void resetAux() {
+    memset(waveOld,0,sizeof waveOld);memset(waveNew,0,sizeof waveNew);memset(wavePending,0,sizeof wavePending);waveMix=128;
+    logicPhase=0;logicWord=logicOnes=0;logicFilter=0;
+  }
+  void updateLogicRate() {
+    // One full pattern cycle, eight slots. 55-550 Hz.
+    logicInc=uint32_t(55u+495u*p1/4095u)*uint32_t(4294967296ull/SampleRate);
+  }
   unsigned scopeIndex = 0, scopeCount = 0;
   int16_t scopeMin = 32767, scopeMax = -32768;
   std::atomic<uint32_t> scopePixels[16]{};
   int32_t sinAt(uint32_t phase) const { return sine[phase >> 24]; }
-  void clearVoices() { for (auto &v : voices) v = Voice{}; }
+  void clearVoices() { for (auto &v : voices) v = Voice{}; resetAux(); }
   void strike(const Command &c) {
     if (c.key >= 8) return;
     Voice &v = voices[c.key];
     v = Voice{}; v.kind = c.mode; v.pan = uint8_t(24 + c.key * 29);
-    if (c.mode == Phosphor) {
+    v.instrument=c.key;v.noise=0x9e3779b9u ^ ((c.key+1u)*0x10001u) ^ tick;
+    if(!v.noise)v.noise=1;
+    if(c.mode==Phosphor||c.mode==Terrain) {
       v.inc[0] = noteInc[c.key]; v.inc[1] = v.inc[0] * 2;
       v.gate = true; return;
     }
     uint32_t base = noteInc[c.key];
+    if(c.mode>=Particle) {base=noteInc[c.p1&7]; v.pan=uint8_t(c.p2&255);}
+    if(c.mode==Particle) {
+      v.inc[0]=base*(1+(p1>>11));v.inc[1]=v.inc[0]+(v.inc[0]>>5);
+      v.grainLength=uint16_t(960+(p2>>1));
+      v.target=uint16_t(c.strength*190u);
+      v.grainStep=uint16_t(clamp(int(v.target)*2/v.grainLength,1,200));
+      return;
+    }
+    if(c.mode==Sand) {
+      v.env[0]=int32_t(c.strength)*170;v.decay[0]=uint16_t(85+(4095-p2)/64);return;
+    }
+    if(c.mode==Matrix) {
+      static const uint16_t decay[8]={48,96,280,55,75,65,110,85};
+      v.env[0]=int32_t(c.strength)*180;v.decay[0]=decay[c.key];
+      v.baseInc=(c.key==0?noteInc[0]/2:base);
+      v.inc[0]=v.baseInc*(c.key==0?3:1);
+      v.inc[1]=v.inc[0]*3;return;
+    }
+    if(c.mode==Rain) base*=2;
     if (c.mode == Bounce) base = base * (2 + (p1 >> 11));
     v.inc[0] = base;
     v.inc[1] = c.mode == Ripple ? (base / 100) * 207 : (base / 100) * 276;
     v.inc[2] = c.mode == Ripple ? (base / 100) * 381 : (base / 100) * 504;
+    if(c.mode==Cell){v.inc[1]=base*2;v.inc[2]=base*3;}
+    else if(c.mode==Orbit){v.inc[1]=base*2;v.inc[2]=(base/100)*301;}
+    else if(c.mode==Rain){v.inc[1]=(base/100)*183;v.inc[2]=(base/100)*269;}
     v.env[0] = int32_t(c.strength) * 220;
     v.env[1] = v.env[0] / 2; v.env[2] = v.env[0] / 3;
-    const unsigned ring = (c.mode == Ripple ? p1 : p2) >> 7;
-    v.decay[0] = uint16_t(10 + (31 - ring));
+    const unsigned ring = (c.mode == Ripple || c.mode==Cell || c.mode==Rain ? p1 : p2) >> 7;
+    v.decay[0] = uint16_t((c.mode==Orbit?35:c.mode==Rain?60:10) + (31 - ring));
     v.decay[1] = uint16_t(v.decay[0] * 2);
     v.decay[2] = uint16_t(v.decay[0] * 4);
   }
   void apply(const Command &c) {
     if (c.type == Reset) { nextMode = Mode(c.mode % ModeCount); resetting = true; return; }
     if (c.mode != mode) return;
-    if (c.type == Params) { p1 = c.p1; p2 = c.p2; }
+    if (c.type == Params) { p1 = c.p1; p2 = c.p2; updateLogicRate(); }
+    else if(c.type==WavePoint && c.key<16) wavePending[c.key]=int16_t(c.p1);
+    else if(c.type==WaveCommit) {
+      // Blend from the current interpolated waveform, even after a burst of control events.
+      for(unsigned i=0;i<16;++i) {waveOld[i]=int16_t((int(waveOld[i])*int(128-waveMix)+int(waveNew[i])*int(waveMix))/128);waveNew[i]=wavePending[i];}
+      waveMix=0;
+    }
+    else if(c.type==Morph && c.key<8) {
+      Voice &v=voices[c.key];
+      if(v.kind!=Reaction){v=Voice{};v.kind=Reaction;v.pan=uint8_t(24+c.key*29);v.inc[0]=noteInc[c.key];v.inc[1]=v.inc[0]*2;v.inc[2]=v.inc[0]*3;}
+      v.target=uint16_t(clamp(c.p1,0,4095)*8);
+    }
+    else if(c.type==LogicWord) {
+      logicWord=uint8_t(c.p1);logicOnes=0;for(unsigned i=0;i<8;++i)logicOnes+=uint8_t((logicWord>>i)&1);
+    }
     else if (c.type == Hit || c.type == NoteOn) strike(c);
     else if (c.type == NoteOff && c.key < 8) voices[c.key].gate = false;
   }
@@ -139,7 +208,7 @@ public:
         // A lost note-off must never leave a stuck voice. Resynchronize mode/knobs.
         clearVoices(); fade = 0; resetting = false;
         mode = Mode((latest & 15u) % ModeCount);
-        p1 = uint16_t((latest >> 4) & 4095); p2 = uint16_t((latest >> 16) & 4095);
+        p1 = uint16_t((latest >> 4) & 4095); p2 = uint16_t((latest >> 16) & 4095); updateLogicRate();
       }
       if (!resetting) {
         Command c;
@@ -149,13 +218,51 @@ public:
     int32_t l = 0, r = 0;
     for (Voice &v : voices) {
       int32_t sig = 0;
-      if (v.kind == Phosphor) {
+      if (v.kind == Phosphor || v.kind==Terrain) {
         if (v.gate && v.env[0] < 60000) v.env[0] = clamp(v.env[0] + 160, 0, 60000);
         else if (!v.gate) v.env[0] = clamp(v.env[0] - 24, 0, 60000);
         if (!v.env[0]) continue;
         v.phase[0] += v.inc[0]; v.phase[1] += v.inc[1];
-        int32_t mod = sinAt(v.phase[1]) * int32_t(500 + p1 * 13);
-        sig = (sinAt(v.phase[0] + uint32_t(mod)) * v.env[0]) >> 16;
+        if(v.kind==Terrain) sig=(terrainAt(v.phase[0])*v.env[0])>>16;
+        else {
+          int32_t mod = sinAt(v.phase[1]) * int32_t(500 + p1 * 13);
+          sig = (sinAt(v.phase[0] + uint32_t(mod)) * v.env[0]) >> 16;
+        }
+      } else if(v.kind==Particle) {
+        if(v.grainAge>=v.grainLength)continue;
+        unsigned age=v.grainAge++;
+        if(age<v.grainLength/2)v.env[0]=clamp(v.env[0]+v.grainStep,0,v.target);
+        else v.env[0]=clamp(v.env[0]-v.grainStep,0,v.target);
+        v.phase[0]+=v.inc[0];v.phase[1]+=v.inc[1];
+        sig=(((sinAt(v.phase[0])+sinAt(v.phase[1]))/2)*v.env[0])>>16;
+      } else if(v.kind==Reaction) {
+        int diff=int(v.target)-v.env[0];
+        if(diff) v.env[0]+=(diff/128 ? diff/128 : (diff>0?1:-1));
+        if(!v.env[0])continue;
+        for(unsigned i=0;i<3;++i)v.phase[i]+=v.inc[i];
+        int32_t wave=(sinAt(v.phase[0])*2+(sinAt(v.phase[1])+sinAt(v.phase[2]))*int(p2)/4096)/4;
+        sig=(wave*v.env[0])>>16;
+      } else if(v.kind==Sand || v.kind==Matrix) {
+        if(v.env[0]<=0)continue;
+        int32_t noise=noiseSample(v);v.filter+=(noise-v.filter)*int(v.kind==Sand?8+(p1>>5):35)/256;
+        int32_t wave=0;
+        if(v.kind==Sand) wave=v.filter;
+        else {
+          if(v.instrument==0 && v.inc[0]>v.baseInc) {
+            uint32_t loss=v.inc[0]>>10;v.inc[0]=v.inc[0]-loss<v.baseInc?v.baseInc:v.inc[0]-loss;
+          }
+          v.phase[0]+=v.inc[0];v.phase[1]+=v.inc[1];
+          switch(v.instrument){
+            case 0:wave=sinAt(v.phase[0]);break;
+            case 1:wave=(noise*2+sinAt(v.phase[0]))/3;break;
+            case 2:case 3:wave=(noise-v.filter)/2;break;
+            case 4:case 5:wave=(sinAt(v.phase[0])*2+sinAt(v.phase[1]))/3;break;
+            case 6:wave=noise;break;
+            default:wave=(noise+sinAt(v.phase[1]))/2;break;
+          }
+        }
+        sig=(wave*v.env[0])>>16;
+        int32_t loss=(v.env[0]*v.decay[0])>>16;v.env[0]-=loss>0?loss:1;
       } else {
         for (unsigned i = 0; i < 3; ++i) {
           if (v.env[i] <= 0) continue;
@@ -166,6 +273,14 @@ public:
         }
       }
       l += (sig * (255 - v.pan)) >> 8; r += (sig * v.pan) >> 8;
+    }
+    if(waveMix<128)++waveMix;
+    if(mode==Logic) {
+      logicPhase+=logicInc;
+      int32_t raw=int32_t((logicWord>>(logicPhase>>29))&1u)*32768-int32_t(logicOnes)*4096;
+      int32_t diff=raw-logicFilter;
+      if(diff)logicFilter+=(diff/8 ? diff/8 : (diff>0?1:-1));
+      l+=logicFilter;r+=logicFilter;
     }
     // 8 voice headroom + smooth mode transition.
     l /= 6; r /= 6;
@@ -183,6 +298,8 @@ public:
   }
 };
 
+#include "av_extra.h"
+
 class Visual {
   int16_t wave[2][Pixels]{};
   unsigned wavePage = 0;
@@ -194,6 +311,7 @@ class Visual {
   Mode mode = Ripple;
   uint16_t p1 = 2048, p2 = 2048;
   Queue &q;
+  ExtraVisual extra;
   void put(int x,int y,RGB c) { if (x>=0 && x<16 && y>=0 && y<16) frame[y*16+x]=c; }
   void excite(unsigned k) {
     int x = 2 + (k / 2) * 4, y = 4 + (k % 2) * 7;
@@ -237,7 +355,7 @@ class Visual {
     }
   }
 public:
-  explicit Visual(Queue &queue): q(queue) {}
+  explicit Visual(Queue &queue): q(queue), extra(queue) {}
   Mode currentMode() const { return mode; }
   bool isFrozen() const { return frozen; }
   const RGB *pixels() const { return frame; }
@@ -245,10 +363,12 @@ public:
     mode=m; pressed=0; frozen=false; wavePage=0;
     memset(wave,0,sizeof wave); memset(balls,0,sizeof balls); memset(frame,0,sizeof frame); memset(trails,0,sizeof trails);
     q.push({Reset,uint8_t(mode),0,0,0,0}); q.push({Params,uint8_t(mode),0,0,p1,p2});
+    if(mode>=Particle){extra.select(mode);extra.params(p1,p2);}
   }
   void params(uint16_t a,uint16_t b) {
     p1=uint16_t(clamp(a,0,4095)); p2=uint16_t(clamp(b,0,4095));
     q.push({Params,uint8_t(mode),0,0,p1,p2});
+    if(mode>=Particle)extra.params(p1,p2);
   }
   void key(unsigned k,bool down) {
     if(k>=8) return;
@@ -258,6 +378,7 @@ public:
     if (mode==Phosphor) q.push({down?NoteOn:NoteOff,Phosphor,uint8_t(k),220,0,0});
     else if (down && mode==Ripple) excite(k);
     else if (down && mode==Bounce) { if(balls[k].active) balls[k].active=0; else launch(k); }
+    else if(mode>=Particle)extra.key(k,down);
   }
   void action() { if(mode==Phosphor) memset(trails,0,sizeof trails); else frozen=!frozen; }
   void step(const Audio &audio) {
@@ -275,7 +396,7 @@ public:
         int x=b.x/256,y=b.y/256; put(x,y,colors[k]);
         if(b.flash>0) { put(x,y,{255,255,255}); b.flash=uint8_t(b.flash>64?b.flash-64:0); }
       }
-    } else {
+    } else if(mode==Phosphor) {
       for (auto &p:trails) p=uint8_t((unsigned(p)*(180+(p2>>6)))/256);
       for(unsigned x=0;x<16;++x) {
         uint32_t s=audio.scope(x); int lo=int16_t(s&0xffff),hi=int16_t(s>>16);
@@ -283,7 +404,7 @@ public:
         for(int y=y0;y<=y1;++y) trails[y*16+x]=uint8_t(pressed?255:110);
       }
       for(unsigned i=0;i<Pixels;++i) { uint8_t v=trails[i]; frame[i]={uint8_t(v/8),v,uint8_t(v/3)}; }
-    }
+    } else extra.step(frame,pressed,frozen);
   }
 };
 }
