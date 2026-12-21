@@ -28,7 +28,6 @@ int main(int, char**) {
   SDL_RenderSetLogicalSize(renderer,480,480);
   SDL_PauseAudioDevice(dev,0);
   bool running=true; uint16_t p1=2048,p2=2048; uint32_t last=SDL_GetTicks(); int lastMode=-1, lastP1=-1,lastP2=-1; bool lastFrozen=false;
-  const char* names[]={"RIPPLE","BOUNCE","PHOSPHOR"};
   while(running) {
     SDL_Event e;
     while(SDL_PollEvent(&e)) {
@@ -52,7 +51,7 @@ int main(int, char**) {
     uint32_t now=SDL_GetTicks(); if(now-last<16) {SDL_Delay(1);continue;} last=now;
     host.visual.step(host.audio);
     if(lastMode!=host.visual.currentMode()||lastP1!=p1||lastP2!=p2||lastFrozen!=host.visual.isFrozen()) {
-      char title[160]; std::snprintf(title,sizeof title,"PixelSynthAV - %s | P1 %u%% P2 %u%%%s",names[host.visual.currentMode()],unsigned(p1)*100/4095,unsigned(p2)*100/4095,host.visual.isFrozen()?" | HOLD":""); SDL_SetWindowTitle(win,title);
+      char title[160]; std::snprintf(title,sizeof title,"PixelSynthAV - %s | P1 %u%% P2 %u%%%s",ModeNames[host.visual.currentMode()],unsigned(p1)*100/4095,unsigned(p2)*100/4095,host.visual.isFrozen()?" | HOLD":""); SDL_SetWindowTitle(win,title);
       lastMode=host.visual.currentMode();lastP1=p1;lastP2=p2;lastFrozen=host.visual.isFrozen();
     }
     SDL_SetRenderDrawColor(renderer,7,9,13,255); SDL_RenderClear(renderer);
