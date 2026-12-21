@@ -10,9 +10,9 @@ constexpr unsigned LED_PIN=8; // BTN B must be physically isolated on v0.5
 constexpr unsigned POT1=26, POT2=27, ROT_SW=9, ROT_CLK=10, ROT_DT=11, BTN_A=7;
 constexpr unsigned COLS[4]={12,13,14,15}, ROWS[2]={16,17};
 constexpr uint8_t KEY_MAP[8]={0,4,1,5,2,6,3,7}; // Same mapping as original SumaDrums
-const char *const MODE_NAMES[]={"RIPPLE","BOUNCE","PHOSPHOR"};
-const char *const P1_NAMES[]={"RING","SPEED","FM"};
-const char *const P2_NAMES[]={"DAMP","BOUNCE","TRAIL"};
+
+const char *const P1_NAMES[ModeCount]={"RING","SPEED","FM","PITCH","RING","TEMPO","MIX","RING","FEED","TONE","CLOCK","TEMPO"};
+const char *const P2_NAMES[ModeCount]={"DAMP","BOUNCE","TRAIL","DENSITY","RATE","RADIUS","DEPTH","DENSITY","KILL","FLOW","OP","CHANCE"};
 U8G2_SSD1306_72X40_ER_F_HW_I2C oled(U8G2_R0,U8X8_PIN_NONE);
 I2S i2s(OUTPUT);
 Queue commands;
@@ -69,7 +69,7 @@ void scanControls() {
 void drawOLED() {
   oled.clearBuffer(); oled.setFont(u8g2_font_5x7_tr);
   Mode m=visual.currentMode();
-  oled.setCursor(0,8); oled.print(MODE_NAMES[m]);
+  oled.setCursor(0,8); oled.print(ModeNames[m]);
   oled.setCursor(0,19); oled.print(P1_NAMES[m]); oled.print(' '); oled.print(unsigned(p1)*100/4095);
   oled.setCursor(0,29); oled.print(P2_NAMES[m]); oled.print(' '); oled.print(unsigned(p2)*100/4095);
   oled.setCursor(0,39);
