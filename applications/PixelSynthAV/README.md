@@ -19,17 +19,28 @@ An experimental audio-visual instrument for SumaShield. The 16×16 LED field and
 
 Default output order is GRB with horizontal serpentine wiring, first pixel at top-left. `xy()` in `av_engine.h` handles addressing. The matrix is not powered from the Pico's GPIO or USB supply. Add supply decoupling and signal series resistance appropriate to the panel and buffer, and avoid backfeeding the Pico USB rail. Full-white theoretical current for 256 traditional 60mA LEDs is about 15.4 A. Firmware starts with brightness capped at 96/255 and an estimated 1 A current limit (including 1mA baseline/pixel); this is only an estimate and does not replace correctly rated wiring, a current-limited supply, or protection. Verify actual draw and logic levels on the bench.
 
-## Instruments (MVP)
+## Instruments (12 modes)
 
 | Mode | Eight keys | POT1 | POT2 | A button |
 |---|---|---|---|---|
 | RIPPLE | Strike 8 sites in the wave field | Modal ring time | Wave persistence | Freeze/unfreeze wave propagation |
 | BOUNCE | Launch or remove one ball per key; wall impacts strike resonators | Speed / pitch | Restitution / ring time | Pause/resume motion |
 | PHOSPHOR | Hold notes (C major pentatonic, 8 voices) | FM depth | Phosphor persistence | Clear visual trails |
+| PARTICLE | Hold to emit particles; launch and wall hits trigger synthesized grains | Pitch / motion speed | Emission density / grain length | Pause motion |
+| CELL | Seed gliders in eight regions; each generation's births trigger harmonic tones | Ring time | Generation rate | Pause generations |
+| ORBIT | Toggle eight independently rotating planets; crossing the reference angle triggers plucks | Tempo | Orbit radius | Pause orbits |
+| TERRAIN | Hold notes while deforming their shared 16-point wavetable | Wavetable/sine mix | Deformation depth | Freeze the geographic shape |
+| RAIN | Hold to spawn rain; bottom impacts excite inharmonic resonators | Resonator ring | Rain density | Pause drops |
+| REACTION | Inject Gray-Scott reagent in eight regions; concentration drives additive drones | Feed coefficient | Kill coefficient / harmonic mix | Pause reaction |
+| SAND | Hold to pour sand; moving grains trigger filtered-noise events | Noise brightness | Flow rate / decay | Pause sand |
+| LOGIC | Toggle eight input bits; transformed pattern becomes repeating digital audio | Clock | XOR / AND / OR / NOT | Pause pattern rotation |
+| MATRIX | Toggle one track at the current 16-step position; newly enabled hits preview immediately | Tempo | Step probability (50–100%) | Pause/resume playhead for step editing |
 
-Rotate the encoder to select an instrument (wraps); press to reset the current instrument. The OLED shows mode, two parameters, hold state and initialization errors. Reset/mode change also releases the sound with a short fade. Held keys must be released and pressed again after switching.
+Rotate the encoder to select an instrument (wraps through all 12); press to reset the current instrument. For MATRIX, the playhead advances through 16 columns; keys toggle its current column, and A pauses it so several tracks can be edited at that position. The OLED shows mode, two parameters, hold state and initialization errors. Reset/mode change also releases the sound with a short fade. Held keys must be released and pressed again after switching.
 
 RIPPLE's 16×16 damped wave equation runs at the display rate; its sound uses a three-partial modal approximation driven by the same strikes, not direct audio-rate simulation of the grid. BOUNCE's wall events excite damped partials. PHOSPHOR uses eight independently enveloped sine-table FM voices and captures min/max samples of the outgoing audio to draw the phosphor trace.
+
+The extra nine instruments share a bounded simulation engine in `av_extra.h`. PARTICLE synthesizes short enveloped, detuned grains (no recorded samples) on key emission and contact. CELL uses Conway's toroidal B3/S23 rules. ORBIT triggers on phase wrap with eight relative rates. TERRAIN streams a double-buffered 16-point waveform to the audio core; the waveform is linearly interpolated and changes are faded. RAIN excites modal partials on a drop reaching the floor. REACTION uses a Q12 Gray-Scott update and region-average V concentrations to set eight additive voices. SAND generates filtered noise from quantized movement counts. LOGIC turns the transformed 8-bit word into a DC-centered audio bitstream; all-zero/all-one words are silent. MATRIX implements a live 8-track, 16-step drum pattern with synthesized kick, snare, hats, toms, clap and metal tones.
 
 ## Firmware build
 
@@ -39,7 +50,7 @@ Open `PixelSynthAV.ino` in Arduino IDE with the **Earle Philhower Arduino-Pico**
 - Core 1: oscillator/resonator mixing at target 48 kHz, 16-bit stereo; PT8211 I2S PIO/DMA via board core.
 - Separate dynamically claimed PIO SM and DMA channel feed WS2812; 256 × 24 bits at 800 kHz takes 7.68 ms, plus latch interval. Matrix DMA starts only after audio initialization has claimed its resources.
 - SPSC queue (acquire/release), bounded event processing and overflow recovery; no key/LED/display work in the sample loop. DSP uses fixed-point phases, envelopes and integer mixing.
-- No flash settings, MIDI, mic input, or B button in the MVP.
+- No flash settings, MIDI, mic input, or B button in this version.
 
 ## Desktop tests / interactive simulator
 
@@ -70,13 +81,13 @@ Keys `Q W E R` / `A S D F` are the 4×2 keybed. Left/right or mouse wheel switch
 
 ## Verification and next steps
 
-Host engine tests cover eight-key sounding/lighting, mode switch silence, FM key release, BOUNCE toggle, matrix mapping/GRB, full-white current estimate, overflow recovery, and repeated switches/extreme pot values. The C++11 host test passed with warnings-as-errors and address/undefined-behavior sanitizers (leak checking disabled in the sandbox). The simulator source is provided; CMake, SDL2 and Arduino cross-builds are not verified here because the environment lacks CMake and the corresponding SDKs/libraries. The direct C++ test command was verified. No UF2 or real hardware test has been produced yet.
+The initial 3-mode version passed direct C++11 host tests with warnings-as-errors and address/undefined-behavior sanitizers (leak checking disabled in the sandbox). Tests have now been expanded to cover all twelve modes, key releases, mode switch/reset silence, logic clearing, matrix editing, power/GRB mapping, overflow recovery, and prolonged operation at both parameter extremes. Local build environment startup failed for the 12-mode expansion; **the new tests and the SDL2/Pico builds have not yet been run locally**. The GitHub Actions workflow is intended to compile and exercise them remotely. No UF2 or real hardware test has been verified yet.
 
 Bench checklist:
 1. Verify GP8 is electrically clear of BTN B; check LED power and common ground.
 2. Compile for Pico 2, then Pico. Verify PIO/DMA allocation and PT8211 stereo/clock format.
 3. Confirm key matrix order, ghosting with multiple held keys (depends on diode wiring), encoder direction and OLED size. Measure LED frame time, actual draw, audio underflow and voice load; lower rates if required.
 4. Listen and tune resonator/oscillator levels and the visual dynamics.
-5. Add PARTICLE, CELL, ORBIT, RAIN, TERRAIN, REACTION, SAND, LOGIC and MATRIX using the same engine/controls. Add optional MIDI and settings only after bench verification.
+5. Validate all twelve modes against the table, particularly reaction concentrations, grain density, matrix clock and knob extremes. Add optional MIDI and settings only after bench verification.
 
 Firmware license: MIT (see repository root).
