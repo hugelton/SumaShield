@@ -55,6 +55,6 @@ jobs:
       - name: Upload UF2
         uses: actions/upload-artifact@v4
         with:
-          name: PixelSynthAV-${{ matrix.board }}
+          name: PixelSynthAV-GP2-${{ matrix.board }}
           path: build/PixelSynthAV-${{ matrix.board }}/*.uf2
           if-no-files-found: error
