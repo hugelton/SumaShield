@@ -2,13 +2,13 @@
 
 An experimental audio-visual instrument for SumaShield. The 16×16 LED field and the sound share a simulation or synthesis engine; the eight keys are available for playing instead of choosing modes. This is a separate Arduino sketch, leaving the visual-only `PixelSynth` unchanged.
 
-## Hardware: GP8 external matrix
+## Hardware: GP2 external matrix
 
-**Important: v0.5 assigns GP8 to BTN B. Before powering the board with this sketch, physically isolate/disconnect the BTN B switch from GP8 (or use a board on which it is not fitted). Do not press a connected BTN B against the driven GP8 output. The sketch never configures BTN B as an input, but firmware alone cannot remove that electrical connection.**
+**NeoPixel DATA is GP2 (physical pin 4 on Pico/Pico 2). Leave BTN B connected to GP8; it is unused by this sketch. Do not use the older GP8 firmware with this wiring.**
 
 | Device | Connection |
 |---|---|
-| WS2812B RGB matrix | GP8 through a suitable 3.3 V-to-5 V logic buffer (e.g. 74AHCT125); DIN, not DOUT |
+| WS2812B RGB matrix | GP2 through a suitable 3.3 V-to-5 V logic buffer (e.g. 74AHCT125); DIN, not DOUT |
 | Matrix power | Separate regulated 5 V supply sized for the panel; common ground with SumaShield |
 | PT8211 | Existing GP19 data, GP20/21 word/bit clocks with `swapClocks()`, LSBJ |
 | OLED | Existing GP4 SDA / GP5 SCL, 72×40 SSD1306 |
@@ -81,10 +81,10 @@ Keys `Q W E R` / `A S D F` are the 4×2 keybed. Left/right or mouse wheel switch
 
 ## Verification and next steps
 
-The initial 3-mode version passed direct C++11 host tests with warnings-as-errors and address/undefined-behavior sanitizers (leak checking disabled in the sandbox). Tests have now been expanded to cover all twelve modes, key releases, mode switch/reset silence, logic clearing, matrix editing, power/GRB mapping, overflow recovery, and prolonged operation at both parameter extremes. The local executor was unavailable, but [GitHub Actions run 50716910909](https://github.com/hugelton/SumaShield/actions/runs/50716910909) verified all 12 modes: host ASan/UBSan tests passed, SDL2 compiled and CTest passed, and both Pico/Pico 2 firmware compiled successfully with UF2 artifacts. Pico 2 uses 88,052 bytes of program storage and 20,976 bytes of static RAM; Pico uses 91,296 bytes and 20,080 bytes respectively. Download the board-specific UF2 artifact from that run. These are build/test results, not bench measurements: no physical board test or listening evaluation has been performed yet.
+The initial 3-mode version passed direct C++11 host tests with warnings-as-errors and address/undefined-behavior sanitizers (leak checking disabled in the sandbox). Tests have now been expanded to cover all twelve modes, key releases, mode switch/reset silence, logic clearing, matrix editing, power/GRB mapping, overflow recovery, and prolonged operation at both parameter extremes. The prior GP8 build passed host tests, SDL2 and both Pico builds. **Use only the GP2 build artifacts named `PixelSynthAV-GP2-rpipico2` / `PixelSynthAV-GP2-rpipico`** from the [PixelSynthAV workflow](https://github.com/hugelton/SumaShield/actions/workflows/pixelsynth-av.yml). The old GP8 artifacts are superseded. Physical board tests and listening evaluation remain outstanding.
 
 Bench checklist:
-1. Verify GP8 is electrically clear of BTN B; check LED power and common ground.
+1. Verify LED DIN is wired to GP2; check LED power and common ground.
 2. Compile for Pico 2, then Pico. Verify PIO/DMA allocation and PT8211 stereo/clock format.
 3. Confirm key matrix order, ghosting with multiple held keys (depends on diode wiring), encoder direction and OLED size. Measure LED frame time, actual draw, audio underflow and voice load; lower rates if required.
 4. Listen and tune resonator/oscillator levels and the visual dynamics.
