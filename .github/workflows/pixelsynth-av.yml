@@ -1,0 +1,60 @@
+name: PixelSynthAV checks
+
+on:
+  push:
+    paths:
+      - 'applications/PixelSynthAV/**'
+      - '.github/workflows/pixelsynth-av.yml'
+  pull_request:
+    paths:
+      - 'applications/PixelSynthAV/**'
+      - '.github/workflows/pixelsynth-av.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: applications/PixelSynthAV
+    steps:
+      - uses: actions/checkout@v4
+      - name: C++11 host tests (ASan/UBSan)
+        run: |
+          c++ -std=c++11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined tests/test_av.cpp -o /tmp/av-test
+          /tmp/av-test
+      - name: Install SDL2
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - name: Build SDL2 simulator and run CTest
+        run: |
+          cmake -S simulator -B /tmp/pixelsynth-av
+          cmake --build /tmp/pixelsynth-av --parallel
+          ctest --test-dir /tmp/pixelsynth-av --output-on-failure
+
+  firmware:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [rpipico2, rpipico]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Install Arduino-Pico and U8g2
+        run: |
+          arduino-cli config init
+          arduino-cli config add board_manager.additional_urls https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json
+          arduino-cli core update-index
+          arduino-cli core install rp2040:rp2040
+          arduino-cli lib install U8g2
+      - name: Compile firmware
+        run: arduino-cli compile --fqbn rp2040:rp2040:${{ matrix.board }} --output-dir build/PixelSynthAV-${{ matrix.board }} applications/PixelSynthAV
+      - name: Upload UF2
+        uses: actions/upload-artifact@v4
+        with:
+          name: PixelSynthAV-GP2-${{ matrix.board }}
+          path: build/PixelSynthAV-${{ matrix.board }}/*.uf2
+          if-no-files-found: error
