@@ -5,7 +5,7 @@
 #include <hardware/clocks.h>
 #include "av_engine.h"
 
-// Non-blocking output. GP8 is BTN B on v0.5: isolate that switch before use.
+// Non-blocking output. PixelSynthAV uses GP2 on SumaShield.
 class MatrixDMA {
   PIO pio = nullptr;
   int sm = -1, channel = -1;
