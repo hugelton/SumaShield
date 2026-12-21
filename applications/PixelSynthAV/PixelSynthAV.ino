@@ -6,7 +6,7 @@
 #include "ws2812_dma.h"
 
 using namespace av;
-constexpr unsigned LED_PIN=8; // BTN B must be physically isolated on v0.5
+constexpr unsigned LED_PIN=2; // GP2 (Pico physical pin 4); BTN B stays on GP8
 constexpr unsigned POT1=26, POT2=27, ROT_SW=9, ROT_CLK=10, ROT_DT=11, BTN_A=7;
 constexpr unsigned COLS[4]={12,13,14,15}, ROWS[2]={16,17};
 constexpr uint8_t KEY_MAP[8]={0,4,1,5,2,6,3,7}; // Same mapping as original SumaDrums
