@@ -61,6 +61,9 @@ Monophonic formant vocoder synth simulating human vowel sounds using three paral
 ### [PixelSynth](applications/PixelSynth/)
 16x16 LED matrix visual synth with 6 procedural animation modes. *(Requires NeoPixel GPIO 6 - not in v0.5)*
 
+### [PixelSynthAV](applications/PixelSynthAV/)
+Audio-visual instrument MVP with RIPPLE, BOUNCE and PHOSPHOR, eight playing keys and rotary mode selection. External 16×16 WS2812B matrix on GP8; **BTN B must be electrically isolated first on v0.5**. See the application README for wiring and verification status.
+
 ### [MIDITester](applications/MIDITester/)
 MIDI diagnostic tool for debugging USB and DIN MIDI reception issues.
 
